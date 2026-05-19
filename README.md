@@ -1,434 +1,386 @@
-[English](./README.md) | [简体中文](./README.zh-CN.md)
+# CPA Control Center 项目维护指南
 
-# CPA Control Center
+本文档用于把当前项目迁移到新的仓库后继续维护，也可以作为新仓库的中文 `README.md` 基础版本。
 
-Desktop operations tool for CPA-managed Codex auth pools.
+## 项目定位
 
-`CPA Control Center` packages the existing CPA management endpoints into a focused desktop app. It is designed for operators who do not want to manage auth pools through browser tabs, localhost pages, or terminal scripts once the pool grows large.
+CPA Control Center 是一个面向 CPA 管理接口的桌面运维工具，用来维护 Codex auth 账号池。
 
-You connect it to a CPA instance with a `Base URL` and a `Management Token`, then handle inventory sync, scanning, maintenance, scheduler runs, logs, history, and exports from one native window.
+它把账号池的连接配置、inventory 同步、账号扫描、额度检查、维护操作、任务日志、扫描历史和问题账号导出集中在一个桌面应用里，适合不想长期依赖浏览器页面、localhost 面板或终端脚本管理账号池的场景。
 
-## Acknowledgement and Intended Backend
+当前项目主要面向 `router-for-me/CLIProxyAPI` 暴露的 CPA 管理接口。
 
-- This project is explicitly inspired by and borrows workflow ideas from [`fantasticjoe/cpa-warden`](https://github.com/fantasticjoe/cpa-warden).
-- This desktop tool is intended to be used with [`router-for-me/CLIProxyAPI`](https://github.com/router-for-me/CLIProxyAPI) as the CPA backend exposing the management endpoints consumed by the app.
+## 技术栈
 
-## Overview
+- 桌面框架：Wails v2
+- 后端：Go
+- 前端：Vue 3 + TypeScript + Vite
+- UI：Element Plus
+- 状态管理：Pinia
+- 图表：ECharts
+- 本地存储：SQLite，使用 `modernc.org/sqlite`
+- 测试：Go test + Vitest
 
-- Native desktop app built with Wails, Go, Vue 3, and TypeScript
-- Only requires `Base URL` and `Management Token`
-- Inventory-first startup flow for large pools
-- Dedicated Codex quota workspace with plan overview, account matrix, recovery board, and detail inspection
-- Server-paged accounts and scan details
-- Unified state model: `Pending`, `Normal`, `401 Invalid`, `Quota Limited`, `Recovered`, `Error`
-- Scan modes: `Full` and `Incremental`
-- Built-in in-app scheduler for automatic `Scan` or `Maintain` tasks
-- Separate in-app quota auto-refresh cron for recurring Codex quota snapshots while the app stays open
-- Live task logs and scan history
-- CSV / JSON export for `401 Invalid` and `Quota Limited`
-- Built-in bilingual interface: English and Simplified Chinese
-
-## Who This Is For
-
-This project is a good fit if:
-
-- you already deployed CPA and enabled management endpoints
-- you maintain a Codex-focused auth pool
-- you want a desktop app that works immediately without extra deployment
-- you want scan, maintenance, logs, and exports in one place
-
-This project is not currently focused on:
-
-- creating or importing auth files from the GUI
-- running OAuth login flows inside the desktop app
-- becoming a full general-purpose CPA admin panel
-
-## What Problem It Solves
-
-Large auth pools usually do not fail all at once. They drift into mixed operational states:
-
-- some accounts are already `401 Invalid`
-- some accounts hit quota limits
-- some accounts are temporarily probe-failed but recover on retry
-- some accounts were disabled earlier and are now recoverable
-- some accounts are known locally but have not been probed yet
-
-The app is built around two goals:
-
-1. Give you a fast and reliable picture of pool health.
-2. Let you apply repeatable maintenance rules on top of the latest scan result.
-
-## Current Workflow
-
-The current product flow is intentionally split into stages:
-
-1. Save CPA connection settings.
-2. Sync inventory from CPA into the local snapshot.
-3. Show the pool as tracked inventory even before the first scan.
-4. Run a scan when you want health states to be established.
-5. Run maintenance only after reviewing the latest scan result.
-6. Optionally enable the in-app scheduler for recurring scan or maintenance runs while the app is open.
-
-This matters for large pools. A first connection no longer needs to immediately probe thousands of accounts just to make the UI usable.
-
-## First Connection Behavior
-
-After **Test & Save** succeeds, the app now performs a single remote inventory fetch that both validates the CPA connection and syncs the local inventory snapshot.
-
-That means:
-
-- the app no longer fetches the full auth list twice during first-time setup
-- newly seen records are marked as `Pending`
-- the dashboard can show tracked counts immediately
-- the account table is available immediately
-- health classification is still incomplete until the first scan finishes
-
-## State Model
-
-The app uses a compact state model across dashboard, list views, maintenance, and export:
-
-- `Pending`: inventory synced locally, not probed yet
-- `Normal`
-- `401 Invalid`
-- `Quota Limited`
-- `Recovered`
-- `Error`
-
-`Pending` is especially important for large pools and first-time setup. It distinguishes “known inventory, not yet scanned” from actual probe outcomes.
-
-## Core Capabilities
-
-### 1. Connect to CPA
-
-You only need:
-
-- `Base URL`
-- `Management Token`
-
-The connection test itself does not trigger probing, but **Test & Save** now also syncs the inventory snapshot so the UI becomes usable immediately.
-
-### 2. Sync Inventory
-
-Inventory sync:
-
-- fetches auth metadata from CPA
-- persists the local tracked pool
-- prepares the app for large-pool usage
-- avoids a blank dashboard on first use
-
-### 3. Scan the Pool
-
-When you click **Scan Now**, the app:
-
-1. loads the latest auth inventory from CPA
-2. applies `targetType` and `provider` filters
-3. probes matching accounts concurrently
-4. writes the latest snapshot
-5. updates the latest Codex quota snapshot for the probed accounts without issuing a separate quota refresh
-6. records a scan-history entry
-
-Two scan strategies are available:
-
-- `Full`: probe the entire filtered pool
-- `Incremental`: only probe one batch at a time, prioritizing `Pending` accounts first and then the oldest last-probed records
-
-`Incremental Batch Size` controls how many accounts a single incremental run will probe.
-
-### 4. Run Maintenance
-
-When you click **Run Maintain**, the app first performs a fresh scan and then applies the configured rules:
-
-- delete `401 Invalid` accounts
-- `disable` or `delete` quota-limited accounts
-- re-enable recovered accounts
-
-All destructive operations require confirmation first.
-
-Maintenance always uses a fresh full scan. It does not use incremental batching.
-
-### 5. Review History and Logs
-
-The app keeps:
-
-- the current account snapshot
-- recent scan history
-- paginated scan details
-- live task logs and progress events
-
-If **Detailed Logs** is enabled, the task log also shows per-account scan and maintenance details.
-
-### 6. Inspect Codex Quotas
-
-The quota workspace is no longer limited to pooled plan cards. It now includes:
-
-- plan-level overview cards for pooled quota health
-- an account matrix for successful and failed quota snapshots
-- a recovery board that can group accounts by earliest, `5h`, or weekly reset windows
-- an account detail panel for inspecting bucket-level state and failure reasons
-
-Quota snapshots can be updated in four ways:
-
-- automatically after scans
-- automatically after maintenance runs
-- manually from the quota page
-- through the dedicated in-app quota auto-refresh cron while the app remains open
-
-### 7. Schedule Automatic Tasks
-
-The app includes one built-in scheduler:
-
-- one global schedule per app instance
-- action mode can be `Scan` or `Maintain`
-- uses standard 5-field cron expressions in local system time
-- reloads immediately after you save settings
-- skips the run if another scan or maintenance task is already active
-
-Important scope limits:
-
-- scheduled tasks only run while the app is open
-- missed runs are not replayed after restart
-- the first version does not support multiple schedules or OS-level task integration
-
-### 8. Export Problem Sets
-
-You can export:
-
-- current `401 Invalid` accounts
-- current `Quota Limited` accounts
-
-Formats:
-
-- JSON
-- CSV
-
-## Page Structure
-
-### Dashboard
-
-- pool health overview
-- recent scan history
-- paginated scan detail drawer
-- one-click scan and maintenance actions
-
-### Codex Quotas
-
-- plan overview cards grouped by quota plan
-- account matrix with result filters, quota sorting, and row-based pagination
-- recovery board with selectable reset buckets (`Earliest`, `5h`, `Weekly`)
-- account detail drawer for bucket status, reset timing, and failure reasons
-- manual refresh plus optional in-app quota auto-refresh cron
-
-### Accounts
-
-- server-paged account table
-- full-dataset search handled on the backend
-- state and provider filters
-- single-account probe, disable/enable, and delete actions
-
-### Logs
-
-- live task stream
-- current progress is always visible
-- optional detailed per-account logs
-
-### Settings
-
-- CPA connection parameters
-- language switching
-- scan strategy and incremental batch size
-- concurrency and timeout settings
-- retry count
-- quota-handling strategy
-- in-app scheduler enable/mode/cron
-- export directory
-- detailed-log toggle
-- inline info popovers for advanced parameters
-
-## Large Pool Notes
-
-The current implementation is designed to behave better on pools with thousands of auth files:
-
-- first connection performs inventory sync instead of immediate full probing
-- **Test & Save** validates the connection and syncs inventory in one remote fetch
-- dashboard no longer ships the full account list to the frontend
-- accounts use backend pagination
-- scan details use backend pagination
-- the app keeps `Pending` states for synced-but-unscanned records
-- `Incremental` scan mode can spread probing across multiple runs instead of hitting the entire pool at once
-
-This is not the final performance ceiling, but it is already a large step up from the earlier full-snapshot frontend model.
-
-## CPA Endpoints Used
-
-The app intentionally stays focused and only depends on a small set of CPA management endpoints:
-
-- `GET /v0/management/auth-files`
-- `POST /v0/management/api-call`
-- `DELETE /v0/management/auth-files?name=...`
-- `PATCH /v0/management/auth-files/status`
-
-Pool health probing goes through CPA and targets:
-
-- `https://chatgpt.com/backend-api/wham/usage`
-
-## Default Behavior
-
-| Setting | Default |
-| --- | --- |
-| Locale | normalized system locale (`en-US` / `zh-CN`) |
-| Target type | `codex` |
-| Scan strategy | `full` |
-| Incremental batch size | `1000` |
-| Probe workers | `40` |
-| Action workers | `20` |
-| Timeout | `15s` |
-| Retries | `3` |
-| Quota action | `disable` |
-| Delete 401 | enabled |
-| Auto re-enable recovered accounts | enabled |
-| Scheduler | disabled |
-| Detailed logs | disabled |
-
-## Retry Model
-
-Retries are split into two layers:
-
-- request-level retries for outer request failures and transient CPA errors such as `408`, `429`, and `5xx`
-- probe-level retries for recoverable probe anomalies such as temporary upstream failures, invalid payloads, or retryable upstream status codes
-
-The app does not blindly retry final business outcomes such as:
-
-- `401 Invalid`
-- `Quota Limited`
-- clearly missing account metadata
-
-## Local Data Storage
-
-The app stores local state under your OS user configuration directory in:
-
-`CPA Control Center/`
-
-Typical contents:
-
-- `settings.json`
-- `state.db`
-- `app.log`
-- `exports/`
-
-The current implementation keeps the latest snapshot and the most recent `30` scan runs.
-
-## Project Structure
+## 目录结构
 
 ```text
-cpa-control-center/
-|- frontend/                     # Vue 3 + TypeScript frontend
-|- internal/backend/             # CPA client, state store, task orchestration
-|- build/                        # Wails build assets and platform packaging config
-|- scripts/build-macos.sh        # macOS build helper
-|- .github/workflows/            # CI / Release workflows
-|- app.go                        # Wails binding layer
-|- main.go                       # shared entry point
-|- platform_options_windows.go   # Windows window configuration
-|- platform_options_darwin.go    # macOS window configuration
-`- wails.json                    # Wails project configuration
+.
+|-- main.go                         # Wails 应用入口
+|-- app.go                          # 暴露给前端调用的 Go 绑定方法
+|-- wails.json                      # Wails 项目配置
+|-- internal/backend/               # 核心业务逻辑
+|   |-- backend.go                  # 后端服务初始化、设置、任务入口
+|   |-- client.go                   # CPA 管理接口客户端
+|   |-- store.go                    # SQLite 和本地设置存储
+|   |-- operations.go               # 扫描、维护、账号操作
+|   |-- quotas.go                   # Codex quota 快照逻辑
+|   `-- scheduler.go                # 应用内定时任务
+|-- frontend/
+|   |-- package.json                # 前端依赖和脚本
+|   `-- src/                        # Vue 前端源码
+|-- build/                          # Wails 构建资源
+`-- .github/workflows/              # GitHub Actions 构建发布流程
 ```
 
-## Development and Build
+## 本地环境要求
 
-### Requirements
+推荐环境：
 
-- Go `1.24+`
-- Node.js `22+` recommended
-- Wails CLI `v2.11.0`
+- Go：`1.24` 或更高版本
+- Node.js：`22 LTS`
+- npm：随 Node 22 安装即可
+- Wails CLI：`v2.11.0`
+- Windows：需要 WebView2 Runtime
 
-### Development Mode
+安装 Wails CLI：
 
-```bash
+```powershell
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+```
+
+检查环境：
+
+```powershell
+wails doctor
+```
+
+## 首次拉取后初始化
+
+```powershell
+cd F:\code\test\cpa-control-center
+go mod download
+cd frontend
+npm ci
+cd ..
+```
+
+如果只是开发运行，也可以直接执行 `wails dev`，Wails 会根据 `wails.json` 自动执行前端安装和开发服务。
+
+## 本地开发运行
+
+```powershell
+cd F:\code\test\cpa-control-center
 wails dev
 ```
 
-### Windows Build
+开发模式会启动：
 
-```bash
-wails build
+- Wails dev server
+- Vite 前端 dev server
+- 桌面开发版应用进程
+
+如果只想看前端页面，可以进入前端目录：
+
+```powershell
+cd frontend
+npm run dev
 ```
 
-### macOS Build
+注意：只运行 Vite 时，Wails 绑定的 Go 方法不会完整可用，真正联调仍应使用 `wails dev`。
 
-Run this on a Mac or a `macos-latest` GitHub Actions runner:
+## 测试和构建
 
-```bash
-bash ./scripts/build-macos.sh
+后端测试：
+
+```powershell
+go test ./...
 ```
 
-## Safety Notes
+前端测试：
 
-- This is an operations tool, not a demo page. Maintenance actions can delete or disable accounts.
-- Review the latest scan result before running maintenance.
-- If you are validating a new CPA environment, consider turning off `delete401` first.
-- Detailed logs are useful for troubleshooting, but they can become noisy on large pools.
-- On very large pools, prefer `Incremental` scan mode unless you intentionally want a full sweep.
+```powershell
+cd frontend
+npm test
+```
 
-## Current Scope
+前端类型检查和生产构建：
 
-This project currently focuses on:
+```powershell
+cd frontend
+npm run build
+```
 
-- managing existing CPA auth files
-- health probing and maintenance for Codex pools
-- a Windows-first desktop experience while also providing a macOS build path
+桌面应用构建：
 
-It does not currently include:
+```powershell
+wails build -clean -platform windows/amd64
+```
 
-- auth import wizards
-- in-app login / OAuth acquisition
-- multi-node orchestration
-- advanced analytics beyond local snapshots and history views
+构建产物默认输出到：
 
-## FAQ
+```text
+build/bin/
+```
 
-### Does it open a browser?
+## 日常维护流程
 
-No. It is a Wails desktop application and opens in its own native window.
+建议每次改动按这个顺序做：
 
-### Is it a full CPA admin panel?
+1. 先看当前工作区状态：
 
-No. It is a focused desktop operations tool for auth-pool health and maintenance.
+```powershell
+git status --short --branch
+```
 
-### Why do I see tracked accounts before the first scan?
+2. 后端改动后至少运行：
 
-Because the app syncs inventory first. It can show tracked records immediately, while health states remain `Pending` until probing completes.
+```powershell
+go test ./...
+```
 
-### What is the difference between `Full` and `Incremental` scan?
+3. 前端改动后至少运行：
 
-`Full` scans the entire filtered pool. `Incremental` scans only one batch at a time, prioritizing unprobed accounts and then the oldest records. Incremental mode is useful for very large pools.
+```powershell
+cd frontend
+npm test
+npm run build
+```
 
-### Does “Run Maintain” scan first?
+4. 发布或交付前运行：
 
-Yes. Maintenance always starts from a fresh scan and then applies the maintenance rules.
+```powershell
+wails doctor
+wails build -clean -platform windows/amd64
+```
 
-### Can scan details handle large result sets?
+5. 变更涉及 CPA 接口、账号状态、维护动作、quota 解析时，需要补充或更新 `internal/backend` 下对应测试。
 
-Yes. Scan details are paginated on the backend and are not loaded into the drawer all at once.
+## 本地数据位置
 
-### Is there a debug mode?
+应用数据目录由 Go 的 `os.UserConfigDir()` 决定，Windows 下通常是：
 
-Yes, but it is hidden. Press `Ctrl + Shift + D` to open the internal debug panel used for startup and dashboard troubleshooting.
+```text
+C:\Users\<用户名>\AppData\Roaming\CPA Control Center
+```
 
-### Do scheduled tasks run while the app is closed?
+这里保存本地设置、SQLite 状态、日志和导出文件。迁移机器或排查线上问题前，建议先备份这个目录。
 
-No. The built-in scheduler only runs while the desktop app is open. Missed runs are not replayed after restart.
+敏感信息包括：
 
-### Is macOS supported?
+- CPA `Base URL`
+- `Management Token`
+- 本地账号池快照
+- 导出的异常账号列表
 
-The build path is already in place. Production macOS artifacts should be generated on a Mac or a `macos-latest` GitHub Actions runner.
+这些内容不要提交到 Git 仓库。
 
-## Roadmap
+## 关键功能边界
 
-- configurable threshold-based rules, for example disabling accounts once they fall below a defined percentage
-- support more auth-channel maintenance
-- add richer statistics and trend views
-- add signing / notarization workflows when external distribution requires it
+当前应用做的事情：
 
-## Current Status
+- 保存 CPA 管理接口连接配置
+- 同步 CPA auth inventory 到本地
+- 按 provider、target type、plan 等条件查看账号
+- 执行全量或增量扫描
+- 识别 `Pending`、`Normal`、`401 Invalid`、`Quota Limited`、`Recovered`、`Error`
+- 执行维护动作：删除 401、禁用或删除额度用尽账号、恢复可用账号
+- 查看 Codex quota 快照
+- 导出 401 和额度用尽账号
+- 在应用打开期间按 cron 执行扫描或维护
 
-The app is already usable for real CPA pool operations, but it is still an evolving practical tool. The priority remains reliability, clarity, and maintainability over feature sprawl.
+当前应用不重点覆盖：
+
+- 在 GUI 内创建或导入 auth 文件
+- 在桌面端内部跑 OAuth 登录流程
+- 替代 CPA 的完整管理后台
+- 应用关闭后继续执行系统级定时任务
+
+## 迁移到新仓库
+
+如果要把当前代码推到新的 Git 仓库，推荐流程如下。
+
+先确认当前状态：
+
+```powershell
+git status --short --branch
+git remote -v
+```
+
+如果新仓库已经在 GitHub、GitLab 或 Gitea 创建为空仓库，可以把旧远程保留为 `upstream`，把新仓库设为 `origin`：
+
+```powershell
+git remote rename origin upstream
+git remote add origin <你的新仓库地址>
+git push -u origin master
+git push origin --tags
+```
+
+如果新仓库默认分支希望叫 `main`：
+
+```powershell
+git branch -M main
+git remote rename origin upstream
+git remote add origin <你的新仓库地址>
+git push -u origin main
+git push origin --tags
+```
+
+如果不需要保留旧远程名称，也可以直接替换：
+
+```powershell
+git remote set-url origin <你的新仓库地址>
+git push -u origin master
+git push origin --tags
+```
+
+推送前建议先提交当前维护文档：
+
+```powershell
+git add PROJECT_MAINTENANCE.zh-CN.md
+git commit -m "docs: add Chinese maintenance guide"
+```
+
+注意：当前工作区如果还有你自己的未提交文件，例如 `.claude/` 或已有 `go.mod` 状态，需要先确认是否要一起提交。
+
+## 新仓库建议设置
+
+建议新仓库开启：
+
+- 默认分支保护
+- Pull Request 合并流程
+- CI 必须通过后才能合并
+- Tag 发布流程，例如 `v0.1.0`
+- 禁止提交 token、账号池导出、SQLite 数据库等敏感文件
+
+建议保留现有 GitHub Actions：
+
+```text
+.github/workflows/build-and-release.yml
+```
+
+它已经包含 Windows 和 macOS 构建流程，推送 `v*` tag 时会生成 release。
+
+## 发布流程
+
+常规发布可以这样做：
+
+```powershell
+go test ./...
+cd frontend
+npm test
+npm run build
+cd ..
+wails build -clean -platform windows/amd64
+```
+
+确认无误后打 tag：
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+GitHub Actions 会按 `.github/workflows/build-and-release.yml` 构建发布产物。
+
+## 维护重点
+
+后端重点关注：
+
+- `internal/backend/client.go`：CPA 接口路径、请求头、错误处理和重试逻辑
+- `internal/backend/store.go`：SQLite schema、迁移和本地数据兼容
+- `internal/backend/operations.go`：扫描、维护、批量账号操作
+- `internal/backend/quotas.go`：Codex quota 响应解析和快照覆盖范围
+- `internal/backend/scheduler.go`：应用内 cron 调度和任务互斥
+
+前端重点关注：
+
+- `frontend/src/views/`：页面级交互
+- `frontend/src/stores/`：前端状态和后端调用
+- `frontend/src/components/`：可复用组件
+- `frontend/src/i18n/messages.ts`：中英文文案
+- `frontend/src/types.ts`：前后端数据结构映射
+
+改动原则：
+
+- CPA 接口字段变化时，先更新后端解析和测试，再更新前端展示
+- 涉及删除、禁用、恢复等破坏性动作时，必须保留确认流程
+- 涉及扫描和维护任务时，保持同一时间只允许一个任务运行
+- 涉及本地存储时，只做向前兼容迁移，不破坏已有用户数据
+- 涉及敏感信息时，不写入日志、不提交到仓库
+
+## 常见问题
+
+### `wails dev` 启动慢
+
+第一次启动会下载 Go 依赖、安装前端依赖并编译桌面端，时间会比较长。后续启动会快很多。
+
+### 浏览器能打开 Vite，但桌面端不可用
+
+只运行 `npm run dev` 不会启动 Wails Go 绑定。需要使用：
+
+```powershell
+wails dev
+```
+
+### WebView2 相关错误
+
+先运行：
+
+```powershell
+wails doctor
+```
+
+如果 WebView2 未安装，需要安装 Microsoft Edge WebView2 Runtime。
+
+### 前端依赖不一致
+
+优先使用锁文件安装：
+
+```powershell
+cd frontend
+npm ci
+```
+
+### Git 显示 `go.mod` 修改但内容无变化
+
+可能是行尾或文件状态刷新导致。提交前先确认：
+
+```powershell
+git diff -- go.mod
+git diff --numstat -- go.mod
+git status --short
+```
+
+不要在没确认的情况下重置别人的改动。
+
+## 建议的提交规范
+
+```text
+feat: add quota auto refresh
+fix: handle missing auth file fields
+docs: add Chinese maintenance guide
+test: cover scan state classification
+chore: update Wails build config
+```
+
+## 推新仓库前最终检查清单
+
+- `go test ./...` 通过
+- `frontend` 下 `npm test` 通过
+- `frontend` 下 `npm run build` 通过
+- `wails doctor` 通过
+- `.gitignore` 没有遗漏本地数据、日志、构建产物
+- 没有提交 CPA token、账号导出、SQLite 数据库
+- 新仓库 remote 地址正确
+- 默认分支名称确认是 `master` 还是 `main`
+- tag 发布策略确认

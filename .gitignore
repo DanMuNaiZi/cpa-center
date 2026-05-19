@@ -23,6 +23,7 @@
 
 # Editor and OS noise
 /.serena/
+/.claude/
 /.idea/
 /.vscode/
 Thumbs.db
